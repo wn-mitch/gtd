@@ -113,7 +113,11 @@ impl GtdData {
         for d in &mut self.dates {
             if let Some(ref rec) = d.recurrence {
                 while d.next_occurrence < today {
+                    let prev = d.next_occurrence.clone();
                     d.next_occurrence = advance_recurrence(rec, &d.next_occurrence);
+                    if d.next_occurrence == prev {
+                        break; // unrecognized pattern — don't spin forever
+                    }
                     changed = true;
                 }
             }
@@ -209,6 +213,20 @@ fn advance_recurrence(pattern: &str, from_date: &str) -> String {
 
     if pattern == "biweekly" {
         return (d + chrono::Duration::weeks(2))
+            .format("%Y-%m-%d")
+            .to_string();
+    }
+
+    if pattern == "monthly" {
+        let mut month = d.month() + 1;
+        let mut year = d.year();
+        if month > 12 {
+            month = 1;
+            year += 1;
+        }
+        let day = d.day().min(28);
+        return NaiveDate::from_ymd_opt(year, month, day)
+            .unwrap_or(d)
             .format("%Y-%m-%d")
             .to_string();
     }
@@ -1048,6 +1066,17 @@ mod tests {
     }
 
     #[test]
+    fn recurrence_bare_monthly() {
+        assert_eq!(advance_recurrence("monthly", "2026-03-25"), "2026-04-25");
+        assert_eq!(advance_recurrence("monthly", "2026-12-15"), "2027-01-15");
+    }
+
+    #[test]
+    fn recurrence_bare_monthly_clamps_day() {
+        assert_eq!(advance_recurrence("monthly", "2026-01-31"), "2026-02-28");
+    }
+
+    #[test]
     fn recurrence_unknown_pattern_returns_same_date() {
         assert_eq!(
             advance_recurrence("garbage", "2026-03-23"),
@@ -1115,6 +1144,21 @@ mod tests {
         let changed = data.auto_advance_dates();
         assert!(!changed);
         assert_eq!(data.dates[0].next_occurrence, future);
+    }
+
+    #[test]
+    fn auto_advance_terminates_on_unrecognized_pattern() {
+        let mut data = GtdData::empty();
+        data.dates.push(KeyDate {
+            id: "d001".into(),
+            title: "Bad pattern".into(),
+            next_occurrence: "2020-01-01".into(),
+            recurrence: Some("garbage".into()),
+            notes: None,
+        });
+        let changed = data.auto_advance_dates();
+        assert!(!changed);
+        assert_eq!(data.dates[0].next_occurrence, "2020-01-01");
     }
 
     // ── Data I/O ─────────────────────────────────────────────────────────
